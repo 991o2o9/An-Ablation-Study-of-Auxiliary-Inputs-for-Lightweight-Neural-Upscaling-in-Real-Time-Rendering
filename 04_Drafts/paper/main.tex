@@ -49,11 +49,13 @@ This manuscript is in preparation. The abstract will be written after the resear
 \end{abstract}
 
 \section{Introduction}
-Real-time rendering must balance image quality against the time available to
-produce each frame. Rendering at a lower resolution and reconstructing a
-higher-resolution image can reduce rendering work, but the reconstruction
-itself consumes time and must deal with aliased or missing detail
-\cite{xiao2020neural,mercier2023efficient}. Temporal reconstruction reuses
+Interactive graphics such as games and virtual reality must draw each frame
+within a few milliseconds, which limits how much detail they can compute
+directly. A common remedy is to render a smaller, cheaper image and enlarge it
+to the display resolution, a task known as upscaling. Rendering at a lower
+resolution and reconstructing a higher-resolution image can reduce rendering
+work, but the reconstruction itself consumes time and must deal with aliased or
+missing detail \cite{xiao2020neural,mercier2023efficient}. Temporal reconstruction reuses
 samples from previous frames, while neural methods can combine learned image
 features with information supplied by the renderer. Both approaches must
 handle motion and avoid introducing visible artifacts.
@@ -68,17 +70,29 @@ miss thin-object artifacts \cite{mercier2023efficient}. These findings
 identify useful inputs and evaluation concerns, but their effects depend on
 the model, rendering setup, and processing used for each comparison.
 
-We propose a controlled study of auxiliary inputs for a lightweight neural
-upscaler using Mercier et al.'s QRISP dataset
-\cite{mercier2023efficient}. Our primary comparisons isolate depth and
-motion-alignment effects on matched current-frame and single-history
-inputs, with reconstruction quality, runtime, memory, and scene-level
-variation evaluated under one protocol. Surface-normal comparisons remain
+This paper asks three questions about a lightweight neural upscaler: whether
+current-frame depth improves reconstruction, whether one previous RGB frame
+helps, and whether the benefit of aligning that previous frame to the current
+view depends on access to depth. Depth and the previous frame are
+\emph{auxiliary inputs}: signals supplied to the network in addition to the
+low-resolution color image. We answer these questions with a controlled
+\emph{ablation}---adding or removing one input at a time while the model is held
+fixed---using Mercier et al.'s QRISP dataset \cite{mercier2023efficient}. Our
+primary comparisons isolate depth and motion-alignment effects on matched
+current-frame and single-history inputs, with reconstruction quality, runtime,
+memory, and scene-level variation evaluated under one protocol. Comparisons
+involving surface normals (the local orientation of each surface) remain
 conditional because QRISP does not document a surface-normal modality.
 The paired comparisons estimate how depth changes the benefit of
 alignment in this model.
 
+The remainder of the paper reviews prior reconstruction work
+(Section~\ref{sec:related}), specifies the dataset, input variants, model, and
+evaluation protocol (Section~\ref{sec:method}), and reports and discusses the
+planned comparisons (Sections~\ref{sec:results}--\ref{sec:conclusion}).
+
 \section{Background and Related Work}
+\label{sec:related}
 \subsection{Efficient Neural Reconstruction}
 Real-time reconstruction must recover detail within a frame-time budget.
 Xiao et al.\ show that a neural supersampler can use renderer-provided depth
@@ -105,7 +119,9 @@ but its sequential design and network optimization couple input choice to
 changes in capacity.
 
 Zheng et al.\ remove individual buffers from RDG-s. At $4\times$,
-its mean PSNR falls from 29.37 to 29.27 dB without normals, to
+its mean peak signal-to-noise ratio (PSNR), a standard
+higher-is-better reconstruction-quality metric in decibels, falls from
+29.37 to 29.27 dB without normals, to
 29.33 dB without depth, and to 29.00 dB when motion alignment is
 disabled \cite[Table~3]{zheng2025rdg}. Each removal is measured with
 the other cues present. The all-buffers-off row also removes the
@@ -140,8 +156,9 @@ LPIPS, although their thin-object example favors dilation
 \cite{mercier2023efficient}. Such cases make localized artifacts relevant to
 interpreting reconstruction quality, even when aggregate scores improve.
 
-Brandner's master's thesis crosses access to a bundle of G-buffers with
-forward warping of two previous frames. On the Egypt overview sequence,
+Brandner's master's thesis crosses access to a bundle of G-buffers (the
+per-pixel geometry buffers a renderer produces, such as depth, motion, and
+normals) with forward warping of two previous frames. On the Egypt overview sequence,
 warping improves PSNR by 0.04 dB at either buffer setting to the precision
 reported \cite[Table~5.5]{brandner2024urtsr}. This directly anticipates
 the crossed design. Our experiment asks which part of that relationship
@@ -151,6 +168,15 @@ preprint also shows that registration can change the effect of a
 temporal loss in a recurrent supersampler \cite{yu2026frozen}. We
 restrict the core comparison to a framewise loss and an explicitly
 checked warp.
+
+In summary, prior work establishes that geometric cues such as depth and
+normals and temporal cues from previous frames can aid reconstruction, but it
+measures their effects under differing models, datasets, and preprocessing, and
+often couples the choice of input to changes in model capacity. What remains
+unclear is how much each input contributes on its own, and how depth and
+temporal alignment interact, when the model and protocol are held fixed. The
+rest of the paper specifies a capacity-matched ablation that isolates these
+effects.
 
 \section{Method}
 \label{sec:method}
@@ -397,6 +423,7 @@ recurrent features are outside this study, since they would require a
 separate stateful model and training protocol.
 
 \section{Results}
+\label{sec:results}
 % TODO: Add tables, figures, run IDs, and uncertainty only after experiments.
 Results have not yet been collected.
 
@@ -423,6 +450,7 @@ hypotheses H1--H4 were supported, and discuss the limitations of the
 study.
 
 \section{Conclusion}
+\label{sec:conclusion}
 % TODO: Address the study objective using measured evidence.
 Conclusions will be written after the analysis.
 
