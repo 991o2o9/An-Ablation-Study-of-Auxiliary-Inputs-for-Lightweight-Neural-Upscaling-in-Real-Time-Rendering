@@ -20,3 +20,6 @@ tmp/pdfs/
 *.swo
 .env
 .env.*
+
+# Datasets
+05_Experiments/dataset/
