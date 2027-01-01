@@ -5,12 +5,26 @@
 \usepackage[english]{babel}
 \usepackage[margin=1in]{geometry}
 \usepackage{microtype}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+  {-3.5ex \@plus -1ex \@minus -.2ex}{2.3ex \@plus .2ex}%
+  {\normalfont\Large\bfseries\raggedright}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {-3.25ex\@plus -1ex \@minus -.2ex}{1.5ex \@plus .2ex}%
+  {\normalfont\large\bfseries\raggedright}}
+\makeatother
+\PassOptionsToPackage{hyphens}{url}
 \usepackage{hyperref}
 \usepackage[backend=biber,style=numeric,sorting=none]{biblatex}
 \addbibresource{references.bib}
+\setcounter{biburlnumpenalty}{9000}
+\setcounter{biburlucpenalty}{9000}
+\setcounter{biburllcpenalty}{9000}
+\renewcommand*{\bibfont}{\small}
 
 \begin{document}
 
+\hypersetup{pageanchor=false}
 \begin{titlepage}
 \centering
 \vspace*{0.18\textheight}
@@ -22,47 +36,424 @@
 \vfill
 {\large Working manuscript --- \today\par}
 \end{titlepage}
+\hypersetup{pageanchor=true}
+
+% Provisional working layout; this is not a venue template.
+\setlength{\columnsep}{0.25in}
+\twocolumn
+\raggedbottom
+\setlength{\emergencystretch}{3em}
 
 \begin{abstract}
 This manuscript is in preparation. The abstract will be written after the research question, experimental protocol, and results are finalized.
 \end{abstract}
 
 \section{Introduction}
-Neural upscaling reconstructs a higher-resolution image from lower-resolution rendering data. A real-time renderer can also provide auxiliary signals, such as depth and motion vectors, that may help reconstruction. Each additional input has a potential quality benefit and a cost in data preparation, memory, and runtime. This study is planned as a controlled ablation of selected auxiliary inputs for a lightweight upscaler. The exact model, inputs, hardware, and evaluation conditions will be fixed in the experiment protocol before results are collected.
+Interactive graphics such as games and virtual reality must draw each frame
+within a few milliseconds, which limits how much detail they can compute
+directly. A common remedy is to render a smaller, cheaper image and enlarge it
+to the display resolution, a task known as upscaling. Rendering at a lower
+resolution and reconstructing a higher-resolution image can reduce rendering
+work, but the reconstruction itself consumes time and must deal with aliased or
+missing detail \cite{xiao2020neural,mercier2023efficient}. Temporal reconstruction reuses
+samples from previous frames, while neural methods can combine learned image
+features with information supplied by the renderer. Both approaches must
+handle motion and avoid introducing visible artifacts.
 
-% TODO: Add a source-backed motivation and define lightweight/real-time.
-% TODO: State the final research question and contributions after scope agreement.
+Rendering buffers offer geometric and temporal cues beyond color. Prior
+work shows how these cues can assist reconstruction: Xiao et al.\ combine
+depth and motion-aligned history in a neural system, while Wen et al.\ study
+rendering inputs as part of an architecture-optimization framework
+\cite{xiao2020neural,wen2025cgsr}. Mercier et al.\ compare temporal
+reconstruction with and without warping and show why image-wide scores can
+miss thin-object artifacts \cite{mercier2023efficient}. These findings
+identify useful inputs and evaluation concerns, but their effects depend on
+the model, rendering setup, and processing used for each comparison.
+
+This paper asks three questions about a lightweight neural upscaler: whether
+current-frame depth improves reconstruction, whether one previous RGB frame
+helps, and whether the benefit of aligning that previous frame to the current
+view depends on access to depth. Depth and the previous frame are
+\emph{auxiliary inputs}: signals supplied to the network in addition to the
+low-resolution color image. We answer these questions with a controlled
+\emph{ablation}---adding or removing one input at a time while the model is held
+fixed---using Mercier et al.'s QRISP dataset \cite{mercier2023efficient}. Our
+primary comparisons isolate depth and motion-alignment effects on matched
+current-frame and single-history inputs, with reconstruction quality, runtime,
+memory, and scene-level variation evaluated under one protocol. Comparisons
+involving surface normals (the local orientation of each surface) remain
+conditional because QRISP does not document a surface-normal modality.
+The paired comparisons estimate how depth changes the benefit of
+alignment in this model.
+
+The remainder of the paper reviews prior reconstruction work
+(Section~\ref{sec:related}), specifies the dataset, input variants, model, and
+evaluation protocol (Section~\ref{sec:method}), and reports and discusses the
+planned comparisons (Sections~\ref{sec:results}--\ref{sec:conclusion}).
 
 \section{Background and Related Work}
-% TODO: Synthesize verified sources by method, auxiliary input, and evaluation setting.
-% Cite a verified entry from references.bib with \cite{CitationKey}.
-This section will compare relevant upscaling methods, rendering buffers, and evaluation practices.
+\label{sec:related}
+\subsection{Efficient Neural Reconstruction}
+Real-time reconstruction must recover detail within a frame-time budget.
+Xiao et al.\ show that a neural supersampler can use renderer-provided depth
+and motion vectors to combine current color with reprojected features from
+previous frames \cite{xiao2020neural}. Its architecture and combined input
+changes, however, do not isolate the effect of each cue. Mercier et
+al.\ develop a more efficient temporal network and a rendered gaming dataset;
+their model-size and component studies connect reconstruction quality to
+inference cost and the workload being measured \cite{mercier2023efficient}.
+Wen et al.\ instead integrate rendering properties into network construction,
+architecture search, and pruning across super-resolution backbones
+\cite{wen2025cgsr}. Their optimization demonstrates that input choice and
+model computation can change together. These approaches motivate studying
+input choice in relation to the cost of reconstruction, rather than treating
+quality differences as properties of the inputs alone.
+
+\subsection{Geometric Guidance}
+Depth indicates scene distance, while surface normals indicate orientation;
+they may therefore supply different cues at edges and on changing surfaces.
+Wen et al.\ sequentially add depth, normal direction, and derived edge
+information in CGSR, relating those properties to reconstruction errors and
+model size \cite{wen2025cgsr}. This is an existing rendering-input ablation,
+but its sequential design and network optimization couple input choice to
+changes in capacity.
+
+Zheng et al.\ remove individual buffers from RDG-s. At $4\times$,
+its mean peak signal-to-noise ratio (PSNR), a standard
+higher-is-better reconstruction-quality metric in decibels, falls from
+29.37 to 29.27 dB without normals, to
+29.33 dB without depth, and to 29.00 dB when motion alignment is
+disabled \cite[Table~3]{zheng2025rdg}. Each removal is measured with
+the other cues present. The all-buffers-off row also removes the
+material input, so it cannot supply the missing depth-by-alignment
+comparison. Wang et al.\ likewise ablate individual geometry channels
+at output resolution \cite{wang2025taming}. The resolution of a buffer
+matters here: an HR silhouette can supply edge locations unavailable to
+a network receiving geometry only on the LR grid.
+
+\subsection{Temporal History, Alignment, and Failure Cases}
+Temporal history can supply samples missing from the current frame, provided
+they correspond to the current view. Karis's temporal antialiasing method
+uses motion vectors to reproject history and constrains incompatible history
+with a current-frame neighborhood \cite{karis2014high}. It also describes
+failure at silhouettes and where motion is inaccurate. These principles
+inform our interest in aligned history without implying adoption of the
+complete antialiasing method.
+
+Xiao et al.\ compare single-frame and temporal reconstruction, and study
+alternative reprojection settings \cite{xiao2020neural}. Their separate
+depth-and-motion-input comparison also replaces estimated optical flow with
+renderer motion vectors, so it does not isolate either change. Mercier et
+al.\ explicitly compare their temporal model with no warping and with
+estimated flow \cite{mercier2023efficient}. Their results do not determine
+the effect in a different lightweight model and rendering setup.
+
+Both works also caution against relying only on whole-image averages. Xiao
+et al.\ show disocclusion ghosting when feature reweighting is removed
+\cite{xiao2020neural}. In Mercier et al.'s 2$\times$ medium-model ablation,
+removing depth-informed motion-vector dilation improves aggregate PSNR and
+LPIPS, although their thin-object example favors dilation
+\cite{mercier2023efficient}. Such cases make localized artifacts relevant to
+interpreting reconstruction quality, even when aggregate scores improve.
+
+Brandner's master's thesis crosses access to a bundle of G-buffers (the
+per-pixel geometry buffers a renderer produces, such as depth, motion, and
+normals) with forward warping of two previous frames. On the Egypt overview sequence,
+warping improves PSNR by 0.04 dB at either buffer setting to the precision
+reported \cite[Table~5.5]{brandner2024urtsr}. This directly anticipates
+the crossed design. Our experiment asks which part of that relationship
+can be attributed to current LR depth alone, using one previous RGB
+frame and the same CNN across scene and seed comparisons. A recent
+preprint also shows that registration can change the effect of a
+temporal loss in a recurrent supersampler \cite{yu2026frozen}. We
+restrict the core comparison to a framewise loss and an explicitly
+checked warp.
+
+In summary, prior work establishes that geometric cues such as depth and
+normals and temporal cues from previous frames can aid reconstruction, but it
+measures their effects under differing models, datasets, and preprocessing, and
+often couples the choice of input to changes in model capacity. What remains
+unclear is how much each input contributes on its own, and how depth and
+temporal alignment interact, when the model and protocol are held fixed. The
+rest of the paper specifies a capacity-matched ablation that isolates these
+effects.
 
 \section{Method}
-\subsection{Research Questions and Study Design}
-The primary planned comparison is between an RGB-only baseline and variants with selected auxiliary inputs under a common model and evaluation setup. The final ablation matrix and its rationale are maintained in the experiment plan until the protocol is fixed.
+\label{sec:method}
+We ask whether current-frame depth helps a small upscaler, whether one
+previous RGB frame helps, and whether the benefit of aligning that frame
+depends on access to depth. We propose the following protocol for an
+offline experiment on Unity-rendered sequences. Training and evaluation
+are pending.
 
-\subsection{Model, Inputs, and Data}
-% TODO: Specify architecture, input preprocessing, scenes, splits, resolution, and scale.
-The architecture, rendering inputs, and train/test scenes are to be selected.
+\subsection{Data and scene split}
+We will pair QRISP's non-jittered $960\times540$ RGB render (mipmap bias
+$-1$) with the same frame's $1920\times1080$ Enhanced target. This target
+comes from a 2160p render with eight-sample MSAA. The matched 540p depth
+and motion buffers supply the auxiliary inputs
+\cite[Supplement, Annex~A]{mercier2023efficient}.
+We will use stored RGB code values divided by 255, discard color alpha,
+and apply no further exposure or transfer function. For depth, the four
+unsigned PNG bytes give
+$D=R/255+G/255^2+B/255^3+A/255^4$.
+We will check the decoded range on training captures and use the
+documented near-to-far encoding directly. The 1080p target contributes
+only to supervision and scoring.
 
-\subsection{Evaluation Protocol}
-% TODO: Specify baselines, quality metrics, latency/memory measurement, and hardware.
-The measurement protocol will be fixed before final experiments.
+QRISP has ten development scenes and three published test scenes. We
+propose holding the entire SciFiBase environment family for validation:
+SciFiBase, ScifiBaseStartStop, and ScifiBaseNightStartStop. This retains
+moving and stop-containing captures in validation and keeps alternate
+views of that environment together. The other seven development scenes
+supply training data. This grouping separates environments, although
+individual assets can recur across splits. Validation selects checkpoints;
+the official test scenes (AbandonedSchool, SpaceShipDemo, and Seaport)
+enter only the final evaluation.
+
+The sampling unit is a current frame with its consecutive predecessor
+in the same segment. All models, including the single-frame baselines,
+use the same eligible current frames for training and scoring. Removing
+one initial frame per segment gives expected counts of 4,640 training,
+2,378 validation, and 1,495 test pairs from the published segment lengths
+\cite[Supplement, Table~5]{mercier2023efficient}. We will reconcile these
+counts with a manifest of scene, segment, frame, and modality paths,
+record gaps or exclusions, and keep all captures of each frame in one split.
+
+\subsection{Inputs and comparisons}
+Every model receives the current LR RGB frame. The variants differ in
+two factors: whether current-frame depth is supplied, and how the
+previous LR RGB frame is used---not at all, as stored (unaligned), or
+warped to the current frame with the rendered motion field (aligned).
+Warping is a preprocessing step applied only to that previous RGB image,
+so the CNN never receives raw motion vectors or previous depth.
+Crossing the two factors gives the six QRISP variants listed in
+Table~\ref{tab:variants}. All captures are unjittered, and no model
+carries a recurrent state from one frame to the next.
+
+\begin{table*}[t]
+\centering
+\caption{Input variants. Every model receives current LR RGB through the
+same ten-channel input layer; absent inputs are zero-filled. The six rows
+above the middle rule form the QRISP experiment. The rows below require
+independently rendered normals and are reserved for the extension in
+Section~\ref{sec:scope}.}
+\label{tab:variants}
+\begin{tabular}{@{}lcccl@{}}
+\hline
+ID & Depth & Normals & Previous LR RGB & Role \\
+\hline
+V0 & --  & -- & --        & Color-only baseline \\
+V1 & yes & -- & --        & Depth, single frame \\
+V4 & --  & -- & unaligned & History without alignment \\
+V5 & --  & -- & aligned   & Alignment without depth \\
+V6 & yes & -- & unaligned & History with depth \\
+V7 & yes & -- & aligned   & Alignment with depth \\
+\hline
+V2 / V8 / V9   & --  & yes & none / unaligned / aligned & Extension \\
+V3 / V10 / V11 & yes & yes & none / unaligned / aligned & Extension \\
+\hline
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:contrasts} lists the paired comparisons. Each entry is a
+difference in scene-balanced test PSNR between two variants, computed
+within each scene and seed and then averaged. We state the following
+expectations before training:
+\begin{description}
+\item[H1] Depth improves single-frame reconstruction: V1$-$V0$\,>0$.
+\item[H2] Alignment improves temporal reconstruction both without and
+with depth: V5$-$V4$\,>0$ and V7$-$V6$\,>0$.
+\item[H3] Depth changes the alignment gain. We estimate this
+depth-by-alignment interaction (Table~\ref{tab:contrasts}) without
+prespecifying its sign.
+\item[H4] The H1 and H2 effects have the same sign on each of the three
+held-out test scenes.
+\end{description}
+Hypotheses about surface normals, including whether depth and normals
+are partly redundant, belong to the extension. All contrasts describe
+this model at this upscaling factor, measured in PSNR; they do not
+establish effects for other architectures or quality metrics.
+
+\begin{table}[tb]
+\centering
+\caption{Planned paired contrasts in scene-balanced test PSNR (dB).
+Variant IDs follow Table~\ref{tab:variants}.}
+\label{tab:contrasts}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\hline
+ & \multicolumn{2}{c}{Current depth} \\
+Effect & absent & present \\
+\hline
+Add unaligned history & V4$-$V0 & V6$-$V1 \\
+Align that history    & V5$-$V4 & V7$-$V6 \\
+\hline
+Depth, no history        & \multicolumn{2}{c}{V1$-$V0} \\
+Depth, unaligned history & \multicolumn{2}{c}{V6$-$V4} \\
+Depth, aligned history   & \multicolumn{2}{c}{V7$-$V5} \\
+Depth $\times$ alignment & \multicolumn{2}{c}{(V7$-$V6)$-$(V5$-$V4)} \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Model and alignment}
+Each variant has ten LR input channels in the same order (RGB, depth,
+three reserved normals, previous RGB). Missing inputs are zero. A
+$3\times3$ convolution maps ten channels to 32, followed by ReLU. Four
+residual blocks each add the output of two $3\times3$, 32-channel
+convolutions to their input, with ReLU between the convolutions. A final
+$3\times3$ convolution produces 12 channels. A $2\times$ pixel shuffle
+rearranges them into an HR RGB residual, which we add to bilinearly
+upsampled current RGB (half-pixel centers). All convolutions have bias,
+unit stride, and one-pixel zero padding. There is no normalization layer.
+Each model has 80,364 trainable parameters. Input slots held at zero
+contribute no signal even though the dense network has the same size.
+
+For aligned history, let $d_t(p)$ be displacement from current LR pixel
+center $p$ to its source in the preceding image. We bilinearly sample
+the previous RGB at $p+d_t(p)$ over the full frame before taking a
+training crop. QRISP stores vertical then horizontal velocity. Decoding
+requires scaling by height and width, respectively, and reconciling
+Unity's vertical axis with image rows
+\cite[Supplement, Annex~A]{mercier2023efficient}.
+On training data we will verify the backward mapping against identifiable
+moving points, and check identity and known one-pixel translations on a
+synthetic grid. We will record the tested conversion. Sampling uses
+half-pixel centers and border replication. We use the published motion
+field without depth dilation, an occlusion mask, or a learned confidence
+channel. Unaligned variants read the original previous RGB at $p$.
+Disoccluded regions and overlays remain in the quality scores, including
+UI elements that lack corresponding motion or depth.
+
+\subsection{Training and checkpoint selection}
+For each seed (17, 29, 43), all six models start from the same initial
+weights and train independently. We draw an eligible training pair
+uniformly with replacement, then draw an integer crop origin uniformly
+over valid $64\times64$ LR patches. The HR crop starts at twice that
+origin and spans $128\times128$ pixels. The seed fixes the same list of
+pairs and crops for every variant. We use cropping alone for augmentation.
+
+We propose 20,000 updates per run, batch size eight, and mean absolute
+RGB error on the unclipped prediction. AdamW uses constant learning rate
+$10^{-3}$, betas $(0.9,0.999)$, $\epsilon=10^{-8}$, and weight decay
+0.01. Every 1,000 updates we score full eligible validation frames and
+keep the checkpoint with the highest equal-scene mean PSNR, choosing the
+earlier checkpoint on a tie. The six variants and three seeds require
+18 runs (360,000 updates). Before committing to this budget, we will
+pilot V0 and V7 in FP32 on the target GPU, record peak memory
+and end-to-end updates per second, and project the total time including
+validation. Any adjustment to precision, batch size, or update count will
+apply to all runs and be recorded before the comparison begins. We will
+save split and crop manifests, source checksums, seeds, package versions,
+Git revision, checkpoints, and validation curves.
+
+\subsection{Evaluation}
+\label{sec:metrics}
+We will score full frames in the stored RGB encoding, including image
+borders, after clipping predictions to $[0,1]$. The primary metric is
+$10\log_{10}(1/\mathrm{MSE})$ using one MSE over all RGB values in
+each frame. We average frame PSNRs within each scene, then weight the
+three test scenes equally. We will show each scene's paired differences
+for the three matched seeds and report the mean and range across seeds.
+The three scenes constrain claims about other environments. Bicubic
+interpolation of current RGB provides a non-neural reference using the
+same pixel-center convention and scoring rules. Secondary SSIM uses
+an $11\times11$ Gaussian window ($\sigma=1.5$), range one, standard
+constants $K_1=0.01$, $K_2=0.03$, population covariance and valid windows,
+averaged over channels \cite{wang2004ssim}.
+
+To check whether an image-wide average hides a depth benefit near
+silhouettes, we will also report paired mean absolute RGB error within
+and away from depth discontinuities. At each LR pixel we compute the
+largest absolute depth difference to its in-bounds four-connected
+neighbors. We fix the threshold at the 90th percentile across eligible
+training pixels and mark test pixels strictly above it. Each LR label
+covers its corresponding $2\times2$ HR pixels. All variants use the
+same evaluation mask. We report pixel coverage and scene-level results
+for both regions. This mask measures changes in screen-space depth;
+it does not identify visibility changes between frames.
+
+To describe temporal behavior, we will also report the mean absolute
+difference between successive output changes and reference changes in
+screen coordinates, computed on evaluation RGB:
+$\left|(\hat I_t-\hat I_{t-1})-(I_t-I_{t-1})\right|$.
+This requires two consecutive scored frames in the same segment. We will
+use the same scene weighting and inspect synchronized reference and
+output clips for moving silhouettes, newly visible regions, and UI.
+This statistic measures error in frame changes and can respond to
+ordinary reconstruction errors on moving edges. We will interpret it
+alongside spatial quality and clips.
+
+We will time batch-one, full-frame inference at $1920\times1080$ output
+in evaluation mode on the same GPU and precision. With decoded buffers
+resident on device, we will report network-only time and time from
+separate buffers to clipped HR output, including input assembly and
+any motion conversion and warp. We will use CUDA events, 50 warm-up
+frames and 200 timed frames from a fixed sequence, synchronize before
+reading the events, and report median and 95th percentile. We will
+reset peak allocated-memory statistics after warm-up and report peak
+allocated GPU memory for each pipeline in isolation. Disk I/O, host
+transfers, and scene rendering are outside both timings. These measurements
+characterize offline reconstruction cost. An engine frame rate requires
+timing the integrated renderer.
+
+\subsection{Scope and extensions}
+\label{sec:scope}
+QRISP documents no independent normal buffer, so the normal variants
+(V2, V3, and V8--V11) require another source. He et al.'s STSS captures
+pair 540p with 1080p and include rendered normals, depth, and motion
+\cite{he2024stss}. Using STSS would mean taking its supersampling frames
+only and verifying the unwarped RGB history, motion convention, and
+scene split on that source. Zheng et al.'s Cycles data provide the same
+cues for a separate $4\times$ comparison \cite{zheng2025rdg}. With either
+source, all twelve variants, including the geometry-free controls, would
+be trained and scored within that dataset. Normals reconstructed from
+depth would not substitute for rendered normals; they would test another
+representation of depth.
+
+Jitter is a second possible extension. A small secondary comparison
+would retrain V4 and V5 on the matched jittered captures, keeping the
+mipmap bias, targets, splits, and seeds. In both conditions the CNN would
+receive no offset channels. We would use the recorded offsets to verify
+the warp, correcting for relative jitter only if the supplied motion
+vectors omit it. Comparing the alignment gain with and without jitter
+then tests alignment under different sampling conditions. Learned
+recurrent features are outside this study, since they would require a
+separate stateful model and training protocol.
 
 \section{Results}
+\label{sec:results}
 % TODO: Add tables, figures, run IDs, and uncertainty only after experiments.
 Results have not yet been collected.
 
+\subsection{Geometric-Input Comparisons}
+% TODO: Record supported depth comparisons; normal effects only if independently available.
+
+\subsection{Temporal History and Alignment}
+% TODO: results not yet collected.
+
+\subsection{Quality, Runtime, and Memory Trade-offs}
+% TODO: results not yet collected.
+
+\subsection{Generalization to Held-out Scenes}
+% TODO: results not yet collected.
+
+\subsection{Spatial Benefits and Failure Cases}
+% TODO: results not yet collected.
+
 \section{Discussion}
 % TODO: Interpret effects and interactions, compare with cited work, and discuss limits.
-This section will interpret quality and runtime tradeoffs after results are available.
+This section will interpret the analysis topics and their trade-offs, state
+the magnitude and direction of the paired effects and whether
+hypotheses H1--H4 were supported, and discuss the limitations of the
+study.
 
 \section{Conclusion}
-% TODO: Answer the final research question using measured evidence.
+\label{sec:conclusion}
+% TODO: Address the study objective using measured evidence.
 Conclusions will be written after the analysis.
 
-\clearpage
 \section*{References}
 \addcontentsline{toc}{section}{References}
 \printbibliography[heading=none]
